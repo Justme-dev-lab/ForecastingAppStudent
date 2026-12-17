@@ -8,6 +8,7 @@ import ErrorState from '../../components/ui/ErrorState.jsx';
 import { fmt, fmtInt, fmtDate } from '../../lib/format.js';
 import { toast } from '../../lib/toast.js';
 import { recordsApi, uploadsApi, metaApi } from '../../services/api.js';
+import { KAMUS_KOLOM } from '../../lib/kamusKolom.js';
 
 const DOMAIN_TITLES = {
   wajib: ['Kolom wajib & target', 'Kolom yang harus ada pada setiap baris, ditambah pengenal siswa.'],
@@ -134,7 +135,7 @@ export default function DataSekolah() {
 
       <div className="stack" style={{ gap: 4 }}>
         <h2 style={{ fontSize: 20, fontWeight: 700 }}>Format data per kategori</h2>
-        <p className="lead">Nama kolom harus persis (huruf kecil, tanpa spasi). Kolom yang tidak disertakan diisi otomatis oleh model. Tekan Detail untuk melihat data siswa per kategori.</p>
+        <p className="lead">Nama kolom harus persis (huruf kecil, tanpa spasi). Kolom yang tidak disertakan diisi otomatis oleh model. Tekan Panduan kolom untuk melihat arti, format, dan pilihan nilai tiap kolom, atau Data siswa untuk melihat isi data siswa per kategori.</p>
       </div>
       <div className="row equal">
         {(domains || []).map(d => {
@@ -149,7 +150,10 @@ export default function DataSekolah() {
               <div className="tags" style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 {d.columns.map(c => <code key={c}>{c}</code>)}
               </div>
-              <button type="button" className="btn sec sm" style={{ marginTop: 'auto' }} onClick={() => setModal({ kind: 'domain', key: d.key, title })}>Detail</button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 'auto' }}>
+                <button type="button" className="btn sm" onClick={() => setModal({ kind: 'panduan', title, columns: d.columns, optional: (d.optional_groups || []).flatMap(g => g.columns) })}>Panduan kolom</button>
+                <button type="button" className="btn sec sm" onClick={() => setModal({ kind: 'domain', key: d.key, title })}>Data siswa</button>
+              </div>
             </section>
           );
         })}
@@ -157,6 +161,7 @@ export default function DataSekolah() {
 
       {modal === 'riwayat' && <RiwayatModal onClose={() => setModal(null)} />}
       {modal?.kind === 'siswa' && <SiswaModal id={modal.id} onClose={() => setModal(null)} />}
+      {modal?.kind === 'panduan' && <PanduanModal title={modal.title} columns={modal.columns} optional={modal.optional} onClose={() => setModal(null)} />}
       {modal?.kind === 'domain' && <DomainModal domainKey={modal.key} title={modal.title} onClose={() => setModal(null)} />}
     </AppShell>
   );
@@ -340,6 +345,68 @@ function DomainModal({ domainKey, title, onClose }) {
         />
       )}
       {state.meta && <p className="note muted" style={{ fontSize: 12 }}>Menampilkan {state.rows.length} dari {state.meta.total} siswa &middot; {state.columns.length} kolom.</p>}
+    </Modal>
+  );
+}
+
+/* Panduan format per kolom: arti, jenis isian, nilai yang diterima, dan apakah kolom dipakai model forecast. */
+function PanduanModal({ title, columns, optional = [], onClose }) {
+  const [filter, setFilter] = useState('');
+  const semua = [...columns.map(c => [c, false]), ...optional.map(c => [c, true])];
+  const f = filter.trim().toLowerCase();
+  const rows = semua.filter(([c]) => {
+    if (!f) return true;
+    const k = KAMUS_KOLOM[c];
+    return c.toLowerCase().includes(f) || (k?.arti || '').toLowerCase().includes(f);
+  });
+  const nDipakai = semua.filter(([c]) => KAMUS_KOLOM[c]?.dipakai).length;
+
+  return (
+    <Modal title={`Panduan kolom – ${title}`} onClose={onClose}>
+      <div className="stack" style={{ gap: 12 }}>
+        <p className="muted" style={{ fontSize: 13 }}>
+          {semua.length} kolom, {nDipakai} di antaranya memengaruhi hasil forecast. Kolom yang kosong diisi otomatis oleh model dengan nilai tengah data pelatihan.
+        </p>
+        {semua.length > 8 && (
+          <input type="search" placeholder="Cari nama kolom atau artinya" value={filter} onChange={e => setFilter(e.target.value)}
+            style={{ width: '100%', padding: 10, border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)' }} />
+        )}
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th>Kolom</th><th>Artinya</th><th>Isi dengan</th><th>Dipakai forecast</th></tr></thead>
+            <tbody>
+              {rows.map(([c, opsionalExtra]) => {
+                const k = KAMUS_KOLOM[c];
+                if (!k) return <tr key={c}><td><code>{c}</code></td><td colSpan={3} className="muted">Belum ada keterangan.</td></tr>;
+                return (
+                  <tr key={c} style={{ verticalAlign: 'top' }}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <code>{c}</code>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{k.wajib ? 'Wajib' : (opsionalExtra || k.opsional) ? 'Opsional, hanya bila terisi' : 'Boleh kosong'}</div>
+                    </td>
+                    <td style={{ minWidth: 200 }}>{k.arti}</td>
+                    <td style={{ minWidth: 240 }}>
+                      <div><b style={{ fontWeight: 600 }}>{k.tipe}.</b> {k.isi}</div>
+                      {k.nilai && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>{k.nilai.map(v => <code key={v}>{v}</code>)}</div>}
+                      {k.pilihan?.length > 0 && (k.pilihan.length > 6 ? (
+                        <details style={{ marginTop: 6, fontSize: 13 }}>
+                          <summary style={{ cursor: 'pointer' }}>Lihat {k.pilihan.length} pilihan jawaban</summary>
+                          <ul className="bullets" style={{ marginTop: 4 }}>{k.pilihan.map(([kode, arti]) => <li key={kode}><code>{kode}</code> {arti}</li>)}</ul>
+                        </details>
+                      ) : (
+                        <ul className="bullets" style={{ marginTop: 6, fontSize: 13 }}>{k.pilihan.map(([kode, arti]) => <li key={kode}><code>{kode}</code> {arti}</li>)}</ul>
+                      ))}
+                      {k.catatan && <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>{k.catatan}</p>}
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{k.dipakai ? 'Ya' : 'Tidak'}</td>
+                  </tr>
+                );
+              })}
+              {rows.length === 0 && <tr><td colSpan={4} className="muted">Tidak ada kolom yang cocok.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </Modal>
   );
 }
